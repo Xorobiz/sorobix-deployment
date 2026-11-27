@@ -1,0 +1,30 @@
+name: Validate Deployment
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+
+      - name: Check shell syntax
+        run: bash -n run.sh
+
+      - name: Check executable bit
+        run: test -x run.sh
+
+      - name: Validate Compose file
+        run: |
+          python3 -m pip install --quiet PyYAML
+          ACME_EMAIL=admin@example.com python3 -c 'import yaml; yaml.safe_load(open("docker-compose.yaml"))'
