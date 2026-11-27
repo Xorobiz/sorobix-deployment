@@ -1,71 +1,81 @@
-version: "3.3"
-
 services:
-
   traefik:
-    image: "traefik:v2.9"
-    container_name: "traefik"
+    image: ${TRAEFIK_IMAGE:-traefik:v2.11}
+    container_name: traefik
     command:
-      - "--log.level=DEBUG"
-      - "--api.insecure=true"
+      - "--log.level=${TRAEFIK_LOG_LEVEL:-INFO}"
+      - "--api.insecure=false"
       - "--providers.docker=true"
       - "--providers.docker.exposedbydefault=false"
       - "--entrypoints.web.address=:80"
       - "--entrypoints.websecure.address=:443"
-      - "--certificatesresolvers.le.acme.email=hey@benro.dev"
+      - "--certificatesresolvers.le.acme.email=${ACME_EMAIL:?Set ACME_EMAIL in .env}"
       - "--certificatesresolvers.le.acme.storage=/acme.json"
       - "--certificatesresolvers.le.acme.httpchallenge=true"
       - "--certificatesresolvers.le.acme.httpchallenge.entrypoint=web"
     ports:
       - "80:80"
       - "443:443"
-      - "8080:8080"
     volumes:
-      - "/var/run/docker.sock:/var/run/docker.sock:ro"
-      - "./traefik/acme.json:/acme.json"
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./traefik/acme.json:/acme.json
+    restart: unless-stopped
 
   redis:
-    image: redis:latest
-    ports:
-      - 6379:6379
+    image: ${REDIS_IMAGE:-redis:7-alpine}
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
 
   sorobix-api-rs:
-    image: "sorobix-api-rs:latest"
-    container_name: "sorobix-api-rs"
+    image: ${SOROBIX_API_IMAGE:-sorobix-api-rs:latest}
+    container_name: sorobix-api-rs
     environment:
-      - REDIS=redis:6379
+      REDIS: redis:6379
     labels:
-      - "traefik.enable=true"
-      - traefik.http.routers.whoami.rule=Host(`backend.sorobix.xyz`) && PathPrefix(`/api`)
-      - "traefik.http.routers.whoami.entrypoints=websecure"
-      - "traefik.http.routers.whoami.tls=true"
-      - "traefik.http.routers.whoami.tls.certresolver=le"
+      traefik.enable: "true"
+      traefik.http.routers.api.rule: "Host(`${DOMAIN:-backend.sorobix.xyz}`) && PathPrefix(`/api`)"
+      traefik.http.routers.api.entrypoints: websecure
+      traefik.http.routers.api.tls: "true"
+      traefik.http.routers.api.tls.certresolver: le
     depends_on:
-      - redis
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
 
   wasm-handler:
-     image: "wasm-handler:latest"
-     container_name: "wasm-handler"
-     environment:
-      - WS_PORT=3001
-      - REDIS_HOST=redis:6379
-      - REDIS_PASSWORD=
-      - REDIS_DB=0
-      - REDIS_KEY_LIFETIME=1h
-     labels:
-      - "traefik.enable=true"
-      - traefik.http.routers.handler.rule=Host(`backend.sorobix.xyz`) && PathPrefix(`/ws`)
-      - "traefik.http.routers.handler.entrypoints=websecure"
-      - "traefik.http.routers.handler.tls=true"
-      - "traefik.http.routers.handler.tls.certresolver=le"
-     depends_on:
-      - redis
+    image: ${WASM_HANDLER_IMAGE:-wasm-handler:latest}
+    container_name: wasm-handler
+    environment:
+      WS_PORT: ${WS_PORT:-3001}
+      REDIS_HOST: redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      REDIS_DB: ${REDIS_DB:-0}
+      REDIS_KEY_LIFETIME: ${REDIS_KEY_LIFETIME:-24h}
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.handler.rule: "Host(`${DOMAIN:-backend.sorobix.xyz}`) && PathPrefix(`/ws`)"
+      traefik.http.routers.handler.entrypoints: websecure
+      traefik.http.routers.handler.tls: "true"
+      traefik.http.routers.handler.tls.certresolver: le
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
   sorobix-formatter:
-     image: "sorobix-formatter:latest"
-     container_name: "sorobix-formatter"
-     labels:
-      - "traefik.enable=true"
-      - traefik.http.routers.formatter.rule=Host(`backend.sorobix.xyz`) && PathPrefix(`/formatter`)
-      - "traefik.http.routers.formatter.entrypoints=websecure"
-      - "traefik.http.routers.formatter.tls=true"
-      - "traefik.http.routers.formatter.tls.certresolver=le"
+    image: ${SOROBIX_FORMATTER_IMAGE:-sorobix-formatter:latest}
+    container_name: sorobix-formatter
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.formatter.rule: "Host(`${DOMAIN:-backend.sorobix.xyz}`) && PathPrefix(`/formatter`)"
+      traefik.http.middlewares.formatter-strip.stripprefix.prefixes: /formatter
+      traefik.http.routers.formatter.middlewares: formatter-strip
+      traefik.http.routers.formatter.entrypoints: websecure
+      traefik.http.routers.formatter.tls: "true"
+      traefik.http.routers.formatter.tls.certresolver: le
+    restart: unless-stopped
