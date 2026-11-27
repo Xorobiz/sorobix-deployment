@@ -1,3 +1,5 @@
+wasm-handler/
+sorobix-api-rs/
 sorobix-formatter/
-sorobix-api/
 traefik/acme.json
+.env
